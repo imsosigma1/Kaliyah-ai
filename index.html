@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  
+  <!-- Full-screen PWA app mode for iOS & Android -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kaliyah AI">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#1e1f20">
+
+  <title>Kaliyah AI</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { 
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+      background: #131314; color: #e3e3e3; margin: 0; 
+      display: flex; flex-direction: column; height: 100dvh; 
+      overscroll-behavior: none;
+    }
+    header { 
+      background: #1e1f20; padding: 14px 16px; 
+      display: flex; justify-content: space-between; align-items: center; 
+      border-bottom: 1px solid #333; 
+      padding-top: env(safe-area-inset-top, 14px);
+    }
+    .header-right { display: flex; align-items: center; gap: 8px; }
+    .badge { font-size: 0.75rem; background: #2b2c2f; color: #a8c7fa; padding: 4px 10px; border-radius: 12px; border: 1px solid #444; }
+    button.clear-btn { 
+      background: transparent; color: #9aa0a6; border: 1px solid #444; 
+      padding: 4px 10px; border-radius: 12px; font-size: 0.75rem; cursor: pointer; 
+    }
+    #chat-box { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 82%; padding: 12px 16px; border-radius: 18px; line-height: 1.45; word-wrap: break-word; }
+    .user { background: #2b2c2f; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .ai { background: #1e1f20; align-self: flex-start; border: 1px solid #333; border-bottom-left-radius: 4px; }
+    .ai-label { font-size: 0.75rem; color: #a8c7fa; font-weight: bold; margin-bottom: 4px; display: block; }
+    #status-bar { font-size: 0.8rem; color: #9aa0a6; padding: 8px 16px; background: #18191a; border-top: 1px solid #2a2a2a; }
+    #input-area { 
+      display: flex; padding: 10px 12px; background: #1e1f20; gap: 8px; 
+      padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+    input { 
+      flex: 1; background: #131314; border: 1px solid #444; color: white; 
+      padding: 12px 16px; border-radius: 24px; outline: none; font-size: 16px;
+    }
+    input:disabled { background: #1a1a1c; color: #666; border-color: #2a2a2a; }
+    button#send-btn { 
+      background: #a8c7fa; color: #062e6f; border: none; padding: 0 20px; 
+      border-radius: 24px; font-weight: bold; font-size: 15px; cursor: pointer; 
+    }
+    button#send-btn:disabled { background: #333; color: #666; }
+  </style>
+</head>
+<body>
+
+<header>
+  <span>✨ <strong>Kaliyah AI</strong></span>
+  <div class="header-right">
+    <button class="clear-btn" id="clear-btn" onclick="resetChat()" style="display:none;">New Chat</button>
+    <span class="badge" id="role-badge">v1.0</span>
+  </div>
+</header>
+
+<div id="chat-box"></div>
+<div id="status-bar">Connecting to Kaliyah AI...</div>
+
+<div id="input-area">
+  <input type="text" id="msg-input" placeholder="Ask Kaliyah AI anything..." onkeypress="if(event.key==='Enter') sendMessage()">
+  <button id="send-btn" onclick="sendMessage()">Send</button>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+  import { getDatabase, ref, push, onChildAdded, set, onValue, remove } from "https://gstatic.com";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyDcBonkJ2w4ON-KUQkI6r-0AtBeu-ZK13c",
+    authDomain: "kaliyah-ai.firebaseapp.com",
+    databaseURL: "https://kaliyah-ai-default-rtdb.firebaseio.com",
+    projectId: "kaliyah-ai",
+    storageBucket: "kaliyah-ai.firebasestorage.app",
+    messagingSenderId: "100283687346",
+    appId: "1:100283687346:web:ed6760874bd7616d2c84ab",
+    measurementId: "G-16KXD3BE39"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+  const chatRef = ref(db, 'messages');
+  const turnRef = ref(db, 'currentTurn');
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const currentRole = urlParams.get('role') === 'ai' ? 'ai' : 'user';
+  let currentTurn = 'user';
+
+  if (currentRole === 'ai') {
+    document.getElementById('role-badge').innerText = 'AI Endpoint (Locked)';
+  } else {
+    document.getElementById('clear-btn').style.display = 'inline-block';
+  }
+
+  const chatBox = document.getElementById('chat-box');
+  const input = document.getElementById('msg-input');
+  const sendBtn = document.getElementById('send-btn');
+  const statusBar = document.getElementById('status-bar');
+
+  onValue(turnRef, (snapshot) => {
+    currentTurn = snapshot.val() || 'user';
+    updateLockState();
+  });
+
+  function updateLockState() {
+    const isMyTurn = (currentRole === currentTurn);
+    input.disabled = !isMyTurn;
+    sendBtn.disabled = !isMyTurn;
+
+    if (currentRole === 'user') {
+      input.placeholder = isMyTurn ? "Ask Kaliyah AI anything..." : "Kaliyah AI is generating a response...";
+      statusBar.innerText = isMyTurn ? "Ready for your prompt." : "✨ Kaliyah AI is thinking...";
+    } else {
+      input.placeholder = isMyTurn ? "Type your 1 AI response..." : "Locked: Waiting for user prompt...";
+      statusBar.innerText = isMyTurn ? "🟢 Prompt received! Send 1 reply." : "🔒 Blocked until user messages you.";
+    }
+  }
+
+  window.sendMessage = () => {
+    const text = input.value.trim();
+    if (!text || currentRole !== currentTurn) return;
+
+    push(chatRef, { role: currentRole, text: text });
+    input.value = '';
+
+    const nextTurn = currentRole === 'user' ? 'ai' : 'user';
+    set(turnRef, nextTurn);
+  };
+
+  // Clears messages and forces turn back to you
+  window.resetChat = () => {
+    if (currentRole !== 'user') return;
+    remove(chatRef);
+    set(turnRef, 'user');
+    chatBox.innerHTML = '';
+  };
+
+  function streamText(element, text) {
+    const words = text.split(' ');
+    let i = 0;
+    const interval = setInterval(() => {
+      if (i < words.length) {
+        element.innerHTML += (i === 0 ? '' : ' ') + words[i];
+        chatBox.scrollTop = chatBox.scrollHeight;
+        i++;
+      } else {
+        clearInterval(interval);
+      }
+    }, 60);
+  }
+
+  onChildAdded(chatRef, (snapshot) => {
+    const data = snapshot.val();
+    const div = document.createElement('div');
+    div.className = `msg ${data.role}`;
+    
+    if (data.role === 'ai') {
+      div.innerHTML = `<span class="ai-label">✨ Kaliyah AI</span><span class="ai-text"></span>`;
+      chatBox.appendChild(div);
+      streamText(div.querySelector('.ai-text'), data.text);
+    } else {
+      div.innerText = data.text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+  });
+
+  // Automatically clear chat screen on friend's device if you tap "New Chat"
+  onValue(chatRef, (snapshot) => {
+    if (!snapshot.exists()) {
+      chatBox.innerHTML = '';
+    }
+  });
+</script>
+
+</body>
+</html>
